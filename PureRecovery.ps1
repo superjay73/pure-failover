@@ -154,7 +154,13 @@ else #...otherwise show confirmation
 
 ForEach ($Pg in $CustomerConfig.ProtectionGroups) {
     OutputLogData -category "INFO" -message "Checking Protection Group $($Pg.Name)"
+    $PgSourceArrayShortName = $Pg.Name.split(':')[0]
+    $PgSourceArrayShortNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($PgSourceArrayShortName -Replace '[^0-9A-Z]', ' ')) -Replace ' '
     $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential -CommandText "purepgroup listobj $($Pg.Name) --type vol"
+    
+    #Disconnect-Pfa2Array -Array $PureFlashArrayObject
+    #exit
+    
     OutputLogData -Category "INFO" -message "Found Protected Volumes:"
     ForEach ($PgVolume in $PgVolumeList) {
         OutputLogData -Category "INFO" -message "  Volume: $PgVolume"
@@ -164,6 +170,20 @@ ForEach ($Pg in $CustomerConfig.ProtectionGroups) {
     OutputLogData -category "INFO" -message "Found Latest Protection Group Snapshot:"
     OutputLogData -category "INFO" -message "  Snapshot Name:    $($PgLatestSnapshot.Name)"
     OutputLogData -category "INFO" -message "  Snapshot Created: $($PgLatestSnapshot.Created)"
+    $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? (Enter Y to continue or N to skip to next PG) "
+    if ($myAnswer -notin ("Y", "y")) {
+        OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
+        $J3 = $J3 + $_
+        # Drain to bottom and iterate to next VM in input file.
+    }
+    else {
+        "Command samples that could be run:"
+        'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + ':' + $($Pg.Name).split(':')[0] + ' -SourceNames ' + $($PgLatestSnapshot.Name)
+        'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + 'To' + $PgSourceArrayShortNamePascalCase + ' -SourceNames ' + $($PgLatestSnapshot.Name)
+        #New-Pfa2ProtectionGroup -Array $PureFlashArrayObject -Name $CustomerConfig.Customer + ':' + $Pg.Name.split(':')[0] -SourceNames $PgLatestSnapshot.Name
+        #New-Pfa2ProtectionGroup -Array $PureFlashArrayObject -Name $CustomerConfig.Customer + 'To' + $PgSourceArrayShortNamePascalCase -SourceNames $PgLatestSnapshot.Name
+        #$CustomerConfig.Customer + ':' + $Pg.Name.split(':')[0]
+    }
 }
 
 
