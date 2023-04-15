@@ -43,7 +43,8 @@ Param
 [parameter(mandatory = $true)] [string]$inputfile
 )
 
-# Stay Silent on errors unless $debugme
+# Stay Silent on non-terminating errors unless $debugme
+# Can be overridden with "-ErrorAction" param to cmdlets.
 if (!$debugme) {$ErrorActionPreference = "SilentlyContinue"}
 else {$ErrorActionPreference = "Continue"}
 
@@ -106,11 +107,17 @@ PS> OutputLogData -mycategory "ERROR" -mymessage "You must specify a cluster nam
     }
 }
 
-Function DisplayCustomerConfig ($CustomerConfig)
+
+
+Function Out-CustomerConfig
 {
-    OutputLogData -category "INFO" -message "------------ Customer Config for $($CustomerConfig.Customer) -------------------"
-    OutputLogData -category "INFO" -message "Target Flash Array: $($CustomerConfig.TargetFlashArray)"
-    $CustomerConfig.ProtectionGroups|ForEach-Object {
+    param (
+        [Parameter(Mandatory)]
+        [PSCustomObject]$Config
+    )
+    OutputLogData -category "INFO" -message "------------ Customer Config for $($Config.Customer) -------------------"
+    OutputLogData -category "INFO" -message "Target Flash Array: $($Config.TargetFlashArray)"
+    $Config.TargetProtectionGroups|ForEach-Object {
         OutputLogData -category "INFO" -message "  Protection Group: $($_.Name)"
         $_.Members|ForEach-Object {
             OutputLogData -category "INFO" -message "    Member: $($_.Name)"
@@ -127,62 +134,142 @@ Function DisplayCustomerConfig ($CustomerConfig)
 }
 
 
+Function ValidateCustomerConfig ($CustomerConfig) {
+    OutputLogData -category "INFO" -message "------------ Validating Customer Config for $($CustomerConfig.Customer) -------------------"
+}
+
+Function Connect-PureFlashArray {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Array,
+        [Parameter(Mandatory)]
+        [PSCredential]$Credential
+    )
+    #$PureAdminCredential = Get-Credential -Message "Enter Admin Credential for Pure Flash Arrays"
+    $Pfa = Connect-Pfa2Array -EndPoint $Array -Credential $Credential -IgnoreCertificateError
+    if (!$Pfa) {   # error handling
+        $ConnectError = $Error[0].Exception.Message
+        OutputLogData -category "ERROR" -message "$ConnectError"
+        OutputLogData -category "WARN" -message "Exiting due to invalid array credentials."
+        exit
+    }
+    else {#...otherwise show confirmation
+        OutputLogData -category "INFO" -message "Connected to $Array."
+        return $Pfa
+    }
+}
+
+Function Submit-ProtectionGroup {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Name,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
+        [Parameter(Mandatory)]
+        [PSCredential]$Credential,
+        [Parameter(Mandatory)]
+        [ValidateSet('Target','Source')]
+        [string]$PgType
+    )
+    # Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroup
+    $ProtectionGroup = Get-Pfa2ProtectionGroup -Array $Array -Name $Name
+    if (!$ProtectionGroup) {   # error handling
+        $AttemptError = $Error[0].Exception.Message
+        OutputLogData -category "ERROR" -message "$AttemptError"
+        return [int]1
+    }
+    elseif ($Type -eq 'Target' -and $ProtectionGroup.isLocal) {
+        OutputLogData -category "ERROR" -message "Specified $Type PG, but this PG is a Source PG"
+        return [int]2
+    }
+    elseif ($Type -eq 'Source' -and (!$ProtectionGroup.isLocal)) {
+        OutputLogData -category "ERROR" -message "Specified $Type PG, but this PG is a Target PG"
+        return [int]3
+    }
+    else {#...otherwise...
+        $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"  -ErrorAction Continue
+        OutputLogData -Category "INFO" -message "Found Protected Volumes:"
+        ForEach ($PgVolume in $PgVolumeList) {
+            OutputLogData -Category "INFO" -message "  Volume: $PgVolume"
+        }
+        $PgSnapshots = Get-Pfa2ProtectionGroupSnapshot -Array $Array -Name $ProtectionGroup.Name
+        $PgLatestSnapshot = $PgSnapshots[-1]
+        OutputLogData -category "INFO" -message "Found Latest Protection Group Snapshot:"
+        OutputLogData -category "INFO" -message "  Snapshot Name:    $($PgLatestSnapshot.Name)"
+        OutputLogData -category "INFO" -message "  Snapshot Created: $($PgLatestSnapshot.Created)"
+        return $PgLatestSnapshot
+    }
+}
+
+Function Submit-Snapshot {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$NewPgName,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Model.ModelsBase.ProtectionGroupSnapshot]$SourceSnapshot,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
+        [Parameter(Mandatory)]
+        [ValidateSet('Target','Source')]
+        [string]$SnapshotType
+    )
+    $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name
+}
+
 
 #-----------------------------------------------------------------------------#
 # Main Program                                                                #
 #-----------------------------------------------------------------------------#
 
+#$CustomerConfig Type: BaseType=System.Object, Name=PSCustomObject
 $CustomerConfig = ConvertFrom-Json -InputObject (Get-Content $inputfile -Raw)
-DisplayCustomerConfig($CustomerConfig)
+Out-CustomerConfig -Config $CustomerConfig
 
-
-# Get a credential with required access
+#PureAdminCredential Type: BaseType=System.Object, Name=PSCredential
 $PureAdminCredential = Get-Credential -Message "Enter Admin Credential for Pure Flash Arrays"
 
+#$PureFlashArray Type: BaseType=PureStorage.FlashArray.Rest.Rest2Api, Name=Rest2ApiImpl
+$PureFlashArray = Connect-PureFlashArray -Array $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential
 
-$PureFlashArrayObject = Connect-Pfa2Array -EndPoint $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential -IgnoreCertificateError
-if (!$PureFlashArrayObject)
-{   # error handling
-    $ConnectError = $Error[0].Exception.Message
-    OutputLogData -category "ERROR" -message "$ConnectError"
-    exit
-}
-else #...otherwise show confirmation
-{
-    OutputLogData -category "INFO" -message "Connected to $($CustomerConfig.TargetFlashArray)."
-}
-
-ForEach ($Pg in $CustomerConfig.ProtectionGroups) {
-    OutputLogData -category "INFO" -message "Checking Protection Group $($Pg.Name)"
+ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
+    OutputLogData -category "INFO" -message "Processing Target Protection Group $($Pg.Name)"
     $PgSourceArrayShortName = $Pg.Name.split(':')[0]
     $PgSourceArrayShortNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($PgSourceArrayShortName -Replace '[^0-9A-Z]', ' ')) -Replace ' '
-    $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential -CommandText "purepgroup listobj $($Pg.Name) --type vol"
-    
-    #Disconnect-Pfa2Array -Array $PureFlashArrayObject
-    #exit
-    
-    OutputLogData -Category "INFO" -message "Found Protected Volumes:"
-    ForEach ($PgVolume in $PgVolumeList) {
-        OutputLogData -Category "INFO" -message "  Volume: $PgVolume"
+    # Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroupSnapshot
+    $ParamHash = @{
+        Name = $Pg.Name
+        PgType = "Target"
+        Array = $PureFlashArray
+        Credential = $PureAdminCredential
     }
-    $PgSnapshots = Get-Pfa2ProtectionGroupSnapshot -Array $PureFlashArrayObject -Name $Pg.Name
-    $PgLatestSnapshot = $PgSnapshots[-1]
-    OutputLogData -category "INFO" -message "Found Latest Protection Group Snapshot:"
-    OutputLogData -category "INFO" -message "  Snapshot Name:    $($PgLatestSnapshot.Name)"
-    OutputLogData -category "INFO" -message "  Snapshot Created: $($PgLatestSnapshot.Created)"
-    $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? (Enter Y to continue or N to skip to next PG) "
-    if ($myAnswer -notin ("Y", "y")) {
-        OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
-        $J3 = $J3 + $_
-        # Drain to bottom and iterate to next VM in input file.
+    $LatestTargetSnapshot = Submit-ProtectionGroup @ParamHash
+    
+    if ($LatestTargetSnapshot -in 1,2,3) {
+        OutputLogData -category "WARN" -message "Skipping to next Protection Group"
+        continue
     }
     else {
-        "Command samples that could be run:"
-        'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + ':' + $($Pg.Name).split(':')[0] + ' -SourceNames ' + $($PgLatestSnapshot.Name)
-        'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + 'To' + $PgSourceArrayShortNamePascalCase + ' -SourceNames ' + $($PgLatestSnapshot.Name)
-        #New-Pfa2ProtectionGroup -Array $PureFlashArrayObject -Name $CustomerConfig.Customer + ':' + $Pg.Name.split(':')[0] -SourceNames $PgLatestSnapshot.Name
-        #New-Pfa2ProtectionGroup -Array $PureFlashArrayObject -Name $CustomerConfig.Customer + 'To' + $PgSourceArrayShortNamePascalCase -SourceNames $PgLatestSnapshot.Name
-        #$CustomerConfig.Customer + ':' + $Pg.Name.split(':')[0]
+        $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? (Enter Y to continue or N to skip to next PG) "
+        if ($myAnswer -notin ("Y", "y")) {
+            OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
+            continue
+        }
+        else {
+            #"Command sample that could be run:"
+            #'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + 'To' + $PgSourceArrayShortNamePascalCase + ' -SourceNames ' + $($LatestTargetSnapshot.Name) 
+            $ParamHash = @{
+                SnapshotType = "Target"
+                SourceSnapshot = $LatestTargetSnapshot
+                Array = $PureFlashArray
+                NewPgName = "$($CustomerConfig.Customer)To$PgSourceArrayShortNamePascalCase"
+            }
+            "Derived parameters to use for recovery:"
+            $ParamHash|Format-List
+            #$NewSourceProtectionGroup = Submit-Snapshot @ParamHash
+        }
     }
 }
 
