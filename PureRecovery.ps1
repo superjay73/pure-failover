@@ -180,12 +180,12 @@ Function Submit-ProtectionGroup {
         OutputLogData -category "ERROR" -message "$AttemptError"
         return [int]1
     }
-    elseif ($Type -eq 'Target' -and $ProtectionGroup.isLocal) {
-        OutputLogData -category "ERROR" -message "Specified $Type PG, but this PG is a Source PG"
+    elseif ($PgType -eq 'Target' -and $ProtectionGroup.isLocal) {
+        OutputLogData -category "ERROR" -message "Specified $PgType PG, but this PG is a Source PG"
         return [int]2
     }
-    elseif ($Type -eq 'Source' -and (!$ProtectionGroup.isLocal)) {
-        OutputLogData -category "ERROR" -message "Specified $Type PG, but this PG is a Target PG"
+    elseif ($PgType -eq 'Source' -and (!$ProtectionGroup.isLocal)) {
+        OutputLogData -category "ERROR" -message "Specified $PgType PG, but this PG is a Target PG"
         return [int]3
     }
     else {#...otherwise...
@@ -209,14 +209,15 @@ Function Submit-Snapshot {
         [Parameter(Mandatory)]
         [string]$NewPgName,
         [Parameter(Mandatory)]
-        [PureStorage.FlashArray.Rest.Model.ModelsBase.ProtectionGroupSnapshot]$SourceSnapshot,
+        [PureStorage.FlashArray.Rest.Model.ModelsBase]$SourceSnapshot,
         [Parameter(Mandatory)]
         [PureStorage.FlashArray.Rest.Rest2Api]$Array,
         [Parameter(Mandatory)]
         [ValidateSet('Target','Source')]
         [string]$SnapshotType
     )
-    $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name
+    $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name -ErrorAction Continue
+    return $ProtectionGroup
 }
 
 
@@ -238,13 +239,14 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
     OutputLogData -category "INFO" -message "Processing Target Protection Group $($Pg.Name)"
     $PgSourceArrayShortName = $Pg.Name.split(':')[0]
     $PgSourceArrayShortNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($PgSourceArrayShortName -Replace '[^0-9A-Z]', ' ')) -Replace ' '
-    # Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroupSnapshot
+    
     $ParamHash = @{
         Name = $Pg.Name
         PgType = "Target"
         Array = $PureFlashArray
         Credential = $PureAdminCredential
     }
+    #$LatestTargetSnapshot Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroupSnapshot
     $LatestTargetSnapshot = Submit-ProtectionGroup @ParamHash
     
     if ($LatestTargetSnapshot -in 1,2,3) {
@@ -268,7 +270,16 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
             }
             "Derived parameters to use for recovery:"
             $ParamHash|Format-List
-            #$NewSourceProtectionGroup = Submit-Snapshot @ParamHash
+            $myAnswer = Read-Host "Continue with these Parameters ? (Enter Y to continue or N to skip to next PG) "
+            if ($myAnswer -notin ("Y", "y")) {
+                OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
+                continue
+            }
+            else {
+                $NewSourceProtectionGroup = Submit-Snapshot @ParamHash
+                "Displaying new source protection group created:"
+                $NewSourceProtectionGroup|Format-List
+            }
         }
     }
 }
