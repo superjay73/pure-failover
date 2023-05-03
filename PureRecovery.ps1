@@ -45,8 +45,10 @@ Param
 
 # Stay Silent on non-terminating errors unless $debugme
 # Can be overridden with "-ErrorAction" param to cmdlets.
-if (!$debugme) {$ErrorActionPreference = "SilentlyContinue"}
-else {$ErrorActionPreference = "Continue"}
+#if (!$debugme) {$ErrorActionPreference = "SilentlyContinue"}
+#else {$ErrorActionPreference = "Continue"}
+if (!$debugme) {$ErrorActionPreference = "Continue"}
+else {$ErrorActionPreference = "Stop"}
 
 
 
@@ -155,7 +157,8 @@ Function Connect-PureFlashArray {
         exit
     }
     else {#...otherwise show confirmation
-        OutputLogData -category "INFO" -message "Connected to $Array."
+        OutputLogData -category "INFO" -message "Connected to $Array"
+        #Get-Pfa2Array -Array $Pfa|Select-Object -Property Id,Name,Version|Format-List
         return $Pfa
     }
 }
@@ -189,7 +192,7 @@ Function Submit-ProtectionGroup {
         return [int]3
     }
     else {#...otherwise...
-        $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"  -ErrorAction Continue
+        $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
         OutputLogData -Category "INFO" -message "Found Protected Volumes:"
         ForEach ($PgVolume in $PgVolumeList) {
             OutputLogData -Category "INFO" -message "  Volume: $PgVolume"
@@ -216,10 +219,98 @@ Function Submit-Snapshot {
         [ValidateSet('Target','Source')]
         [string]$SnapshotType
     )
-    $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name -ErrorAction Continue
-    return $ProtectionGroup
+    $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name
+    if (!$ProtectionGroup) {   # error handling
+        $AttemptError = $Error[0].Exception.Message
+        OutputLogData -category "ERROR" -message "$AttemptError"
+        return [int]1
+    }
+    else {
+        return $ProtectionGroup
+    }
 }
 
+Function Connect-Volumes {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string[]]$VolNames,
+        [Parameter(Mandatory)]
+        [System.Array]$ConfigMembers,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Model.ModelsBase]$ArrayDetails
+    )
+    # Initialize empty array to store Volume objects that become connected
+    $ConnectedVols = @()
+    $connection_counter = 0
+    ForEach ($VolName in $VolNames) {
+        $ConfigMembers|ForEach-Object {
+            if ($_.Name.split(':')[1] -eq $VolName) {
+                #Found expected match, i.e., this VolName is in customer config
+                if ($_.ConnectToHosts.Count -gt 0) {
+                    ForEach ($HostName in $_.ConnectToHosts) {
+                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostNames $HostName
+                        if ($Connection) {
+                            $connection_counter += 1
+                        }
+                        else {
+                            $myvarError = $Error[0].Exception.Message
+                            OutputLogData -category "ERROR" -message "$myvarError"
+                        }
+                    }
+                }
+                elseif ($_.ConnectToHostGroups.Count -gt 0) {
+                    ForEach ($HostGroupName in $_.ConnectToHostGroups) {
+                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostGroupNames $HostGroupName
+                        if ($Connection) {
+                            $connection_counter += 1
+                        }
+                        else {
+                            $myvarError = $Error[0].Exception.Message
+                            OutputLogData -category "ERROR" -message "$myvarError"
+                        }
+                    }
+                }
+                else {
+                    OutputLogData -category "WARN" -message "No command will be run because the config specifies nothing to connect to."
+                }
+            }
+        }
+        # ConnectedVol Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Volume
+    }
+    if ($connection_counter -gt 0) {
+        $ConnectedVol = $VolName|Get-Pfa2Volume -Array $Array
+        $ConnectedVols += $ConnectedVol
+    }
+    if ($ConnectedVols.Count -gt 0) {
+        ForEach ($ConnectedVol in $ConnectedVols) {
+            $ConnectedVolPredictedNAA = CalculateVsphereNaa -Array $Array -ArrayDetails $ArrayDetails -Volume $ConnectedVol
+            $ConnectedVol|Add-Member -MemberType NoteProperty -Name CalculatedVsphereNaa -Value $ConnectedVolPredictedNAA
+        }
+    }
+    return $ConnectedVols
+}
+
+
+Function CalculateVsphereNaa {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Model.ModelsBase]$ArrayDetails,
+        [Parameter(Mandatory)]
+        [PureStorage.FlashArray.Rest.Model.ModelsBase]$Volume
+    )
+    $naa_designator = '6'
+    $pure_assigned_ieee_oui = '24a9370'
+    $array_id_first_sixteen_chars = $ArrayDetails.Id.replace('-','').Substring(0,16)
+    $volume_serial_last_eight_chars = $Volume.Serial.Substring($Volume.Serial.Length - 8).ToLower()
+    $calculated_naa = 'naa.' + $naa_designator + $pure_assigned_ieee_oui + $array_id_first_sixteen_chars + $volume_serial_last_eight_chars
+    return $calculated_naa
+}
 
 #-----------------------------------------------------------------------------#
 # Main Program                                                                #
@@ -234,6 +325,8 @@ $PureAdminCredential = Get-Credential -Message "Enter Admin Credential for Pure 
 
 #$PureFlashArray Type: BaseType=PureStorage.FlashArray.Rest.Rest2Api, Name=Rest2ApiImpl
 $PureFlashArray = Connect-PureFlashArray -Array $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential
+#PureFlashArrayDetails Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Arrays
+$PureFlashArrayDetails = Get-Pfa2Array -Array $PureFlashArray
 
 ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
     OutputLogData -category "INFO" -message "Processing Target Protection Group $($Pg.Name)"
@@ -250,13 +343,13 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
     $LatestTargetSnapshot = Submit-ProtectionGroup @ParamHash
     
     if ($LatestTargetSnapshot -in 1,2,3) {
-        OutputLogData -category "WARN" -message "Skipping to next Protection Group"
+        OutputLogData -category "WARN" -message "Skipping Protection Group $($Pg.Name) due to ERROR"
         continue
     }
     else {
-        $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? (Enter Y to continue or N to skip to next PG) "
+        $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? ([Y] to continue or [N] to skip to next PG) "
         if ($myAnswer -notin ("Y", "y")) {
-            OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
+            OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
             continue
         }
         else {
@@ -268,17 +361,54 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
                 Array = $PureFlashArray
                 NewPgName = "$($CustomerConfig.Customer)To$PgSourceArrayShortNamePascalCase"
             }
-            "Derived parameters to use for recovery:"
+            OutputLogData -category "INFO" -message "Derived parameters to use for recovery:"
             $ParamHash|Format-List
-            $myAnswer = Read-Host "Continue with these Parameters ? (Enter Y to continue or N to skip to next PG) "
+            $myAnswer = Read-Host "Continue ? ([Y] to continue or [N] to skip to next PG) "
             if ($myAnswer -notin ("Y", "y")) {
-                OutputLogData -category "INFO" -message "Skipping this Protection Group due to User response."
+                OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
                 continue
             }
             else {
                 $NewSourceProtectionGroup = Submit-Snapshot @ParamHash
-                "Displaying new source protection group created:"
-                $NewSourceProtectionGroup|Format-List
+                if ($NewSourceProtectionGroup -eq 1) {
+                    OutputLogData -category "WARN" -message "Snapshot recovery failed, trying next PG"
+                    continue
+                }
+                else {
+                    OutputLogData -category "INFO" -message "New source Protection Group $($NewSourceProtectionGroup.Name) details:"
+                    $NewSourceProtectionGroup|Format-List
+                    #$VolMembers Type: BaseType=
+                    $VolMembers = Get-Pfa2VolumeProtectionGroup -Array $PureFlashArray -GroupNames $NewSourceProtectionGroup.Name
+                    
+                    $VolMemberNames = $VolMembers.Member.Name
+                    OutputLogData -category "INFO" -message "Volumes to connect:"
+                    $VolMemberNames
+                    $myAnswer = Read-Host "Connect Volumes ? ([Y] to continue or [N] to skip to next PG) "
+                    if ($myAnswer -notin ("Y", "y")) {
+                        OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
+                        continue
+                    }
+                    else {
+                        $ParamHash = @{
+                            VolNames = $VolMemberNames
+                            ConfigMembers = $Pg.Members
+                            Array = $PureFlashArray
+                            ArrayDetails = $PureFlashArrayDetails
+                        }
+                        # If all went according to plan, "$ConnectedVolumes" will be an array of Pure Volume PSObjects as returned
+                        # by the command "Get-Pfa2Volume", but with one additional property added, that being the "CalculcatedVsphereNaa"
+                        # that we intend to use later on when interacting with vCenter in order to match the Pure volume with a disk
+                        # device in vCenter.
+                        ## DEBUG ##
+                        ##'Param Hash for function'
+                        ##$ParamHash|Format-List
+                        $ConnectedVolumes = Connect-Volumes @ParamHash
+                        ForEach ($V in $ConnectedVolumes) {
+                            OutputLogData -category "INFO" -message "Volumes successfully connected:"
+                            $V|Format-List
+                        }
+                    }
+                }
             }
         }
     }
