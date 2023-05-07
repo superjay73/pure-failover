@@ -1,24 +1,31 @@
 {    
-    "Customer": "Pgtest",
-    "TargetFlashArray": "DrSite-pure02.test.net",
-    "TargetProtectionGroups": [
+    "Customer":"Pgtest",
+    "ProtectionGroups": [
         {
-            "Name": "LocalSite-pure02:RPL-VMSTOR00-PGTEST",
-            "Members": [
+            "PgName":"RPL-VMSTOR00-PGTEST",
+            "SourceFaName":"site1-pure02",
+            "SourceFaFqdn":"site1-pure02.test.net",
+            "TargetFaName":"site2-pure02",
+            "TargetFaFqdn":"site2-pure02.test.net",
+            "PgVolumes": [
                 {
-                    "Name":"LocalSite-pure02:HOSVMHPRD_DS_PGTEST",
-                    "ConnectToHosts":[],
-                    "ConnectToHostGroups":["CRPVMHPRD-Cluster"]
+                    "VolName": "VMHPRD_VMSTOR00_PGTEST",
+                    "TargetHosts":[],
+                    "TargetHostGroups":["S2CRPVMHPRD-Cluster"]
                 }
             ]
         },
         {
-            "Name": "LocalSite-pure04:RPL-VMSTOR00-PGTEST",
-            "Members": [
+            "PgName":"RPL-VMSTOR00-PGTEST",
+            "SourceFaName":"site1-pure04",
+            "SourceFaFqdn":"site1-pure04.test.net",
+            "TargetFaName":"site2-pure02",
+            "TargetFaFqdn":"site2-pure02.test.net",
+            "PgVolumes": [
                 {
-                    "Name":"LocalSite-pure04:CRPVMHPRD-DS-PGTEST",
-                    "ConnectToHosts":[],
-                    "ConnectToHostGroups":["CRPVMHPRD-Cluster"]
+                    "VolName":"VMHPRD-VMSTOR00-PGTEST",
+                    "TargetHosts":[],
+                    "TargetHostGroups":["S2CRPVMHPRD-Cluster"]
                 }
             ]
         }

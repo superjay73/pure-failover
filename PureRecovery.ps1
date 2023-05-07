@@ -117,18 +117,20 @@ Function Out-CustomerConfig
         [Parameter(Mandatory)]
         [PSCustomObject]$Config
     )
-    OutputLogData -category "INFO" -message "------------ Customer Config for $($Config.Customer) -------------------"
-    OutputLogData -category "INFO" -message "Target Flash Array: $($Config.TargetFlashArray)"
-    $Config.TargetProtectionGroups|ForEach-Object {
-        OutputLogData -category "INFO" -message "  Protection Group: $($_.Name)"
-        $_.Members|ForEach-Object {
-            OutputLogData -category "INFO" -message "    Member: $($_.Name)"
+    OutputLogData -category "INFO" -message "------------ Customer Config for $($Config.Customer) ---------------------"
+    #OutputLogData -category "INFO" -message "Target Flash Array: $($Config.TargetFlashArray)"
+    $Config.ProtectionGroups|ForEach-Object {
+        OutputLogData -category "INFO" -message "Protection Group: $($_.PgName)"
+        OutputLogData -category "INFO" -message "  Source Flash Array: $($_.SourceFaName)"
+        OutputLogData -category "INFO" -message "  Target Flash Array: $($_.TargetFaName)"
+        $_.PgVolumes|ForEach-Object {
+            OutputLogData -category "INFO" -message "  Protected Volume: $($_.VolName)"
 
-            $_.ConnectToHosts|ForEach-Object {
-                OutputLogData -category "INFO" -message "      Connect to Host: $($_)"
+            $_.TargetHosts|ForEach-Object {
+                OutputLogData -category "INFO" -message "    Connect to Host: $($_)"
             }
-            $_.ConnectToHostGroups|ForEach-Object {
-                OutputLogData -category "INFO" -message "      Connect to HostGroup: $($_)"
+            $_.TargetHostGroups|ForEach-Object {
+                OutputLogData -category "INFO" -message "    Connect to HostGroup: $($_)"
             }
         }
     }
@@ -171,10 +173,7 @@ Function Submit-ProtectionGroup {
         [Parameter(Mandatory)]
         [PureStorage.FlashArray.Rest.Rest2Api]$Array,
         [Parameter(Mandatory)]
-        [PSCredential]$Credential,
-        [Parameter(Mandatory)]
-        [ValidateSet('Target','Source')]
-        [string]$PgType
+        [PSCredential]$Credential
     )
     # Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroup
     $ProtectionGroup = Get-Pfa2ProtectionGroup -Array $Array -Name $Name
@@ -183,13 +182,9 @@ Function Submit-ProtectionGroup {
         OutputLogData -category "ERROR" -message "$AttemptError"
         return [int]1
     }
-    elseif ($PgType -eq 'Target' -and $ProtectionGroup.isLocal) {
-        OutputLogData -category "ERROR" -message "Specified $PgType PG, but this PG is a Source PG"
+    elseif ($ProtectionGroup.isLocal) {
+        OutputLogData -category "ERROR" -message "Expected a Target PG, but this is a Source PG"
         return [int]2
-    }
-    elseif ($PgType -eq 'Source' -and (!$ProtectionGroup.isLocal)) {
-        OutputLogData -category "ERROR" -message "Specified $PgType PG, but this PG is a Target PG"
-        return [int]3
     }
     else {#...otherwise...
         $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
@@ -214,10 +209,7 @@ Function Submit-Snapshot {
         [Parameter(Mandatory)]
         [PureStorage.FlashArray.Rest.Model.ModelsBase]$SourceSnapshot,
         [Parameter(Mandatory)]
-        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
-        [Parameter(Mandatory)]
-        [ValidateSet('Target','Source')]
-        [string]$SnapshotType
+        [PureStorage.FlashArray.Rest.Rest2Api]$Array
     )
     $ProtectionGroup = New-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -SourceNames $SourceSnapshot.Name
     if (!$ProtectionGroup) {   # error handling
@@ -247,10 +239,11 @@ Function Connect-Volumes {
     $connection_counter = 0
     ForEach ($VolName in $VolNames) {
         $ConfigMembers|ForEach-Object {
-            if ($_.Name.split(':')[1] -eq $VolName) {
+            #if ($_.VolName.split(':')[1] -eq $VolName) {
+            if ($_.VolName -eq $VolName) {
                 #Found expected match, i.e., this VolName is in customer config
-                if ($_.ConnectToHosts.Count -gt 0) {
-                    ForEach ($HostName in $_.ConnectToHosts) {
+                if ($_.TargetHosts.Count -gt 0) {
+                    ForEach ($HostName in $_.TargetHosts) {
                         $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostNames $HostName
                         if ($Connection) {
                             $connection_counter += 1
@@ -261,8 +254,8 @@ Function Connect-Volumes {
                         }
                     }
                 }
-                elseif ($_.ConnectToHostGroups.Count -gt 0) {
-                    ForEach ($HostGroupName in $_.ConnectToHostGroups) {
+                elseif ($_.TargetHostGroups.Count -gt 0) {
+                    ForEach ($HostGroupName in $_.TargetHostGroups) {
                         $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostGroupNames $HostGroupName
                         if ($Connection) {
                             $connection_counter += 1
@@ -320,52 +313,55 @@ Function CalculateVsphereNaa {
 $CustomerConfig = ConvertFrom-Json -InputObject (Get-Content $inputfile -Raw)
 Out-CustomerConfig -Config $CustomerConfig
 
+
 #PureAdminCredential Type: BaseType=System.Object, Name=PSCredential
 $PureAdminCredential = Get-Credential -Message "Enter Admin Credential for Pure Flash Arrays"
 
-#$PureFlashArray Type: BaseType=PureStorage.FlashArray.Rest.Rest2Api, Name=Rest2ApiImpl
-$PureFlashArray = Connect-PureFlashArray -Array $CustomerConfig.TargetFlashArray -Credential $PureAdminCredential
-#PureFlashArrayDetails Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Arrays
-$PureFlashArrayDetails = Get-Pfa2Array -Array $PureFlashArray
 
-ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
-    OutputLogData -category "INFO" -message "Processing Target Protection Group $($Pg.Name)"
-    $PgSourceArrayShortName = $Pg.Name.split(':')[0]
-    $PgSourceArrayShortNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($PgSourceArrayShortName -Replace '[^0-9A-Z]', ' ')) -Replace ' '
+$VerifiedPgs = @()
+$VerifiedPg = [PSCustomOBject]@{}
+
+ForEach ($Pg in $CustomerConfig.ProtectionGroups) {
+    $TargetPgName = $Pg.SourceFaName + ':' + $Pg.PgName
+    OutputLogData -category "INFO" -message "Processing Target Protection Group $TargetPgName"
+    #$PureFlashArrayRest Type: BaseType=PureStorage.FlashArray.Rest.Rest2Api, Name=Rest2ApiImpl
+    $PureFlashArrayRest = Connect-PureFlashArray -Array $Pg.TargetFaFqdn -Credential $PureAdminCredential
+    #PureFlashArrayDetails Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Arrays
+    $PureFlashArrayDetails = Get-Pfa2Array -Array $PureFlashArray
+    #$PgSourceArrayShortName = $Pg.PgName.split(':')[0]
+    $PgSourceFaNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($($Pg.SourceFaName) -Replace '[^0-9A-Z]', ' ')) -Replace ' '
     
     $ParamHash = @{
-        Name = $Pg.Name
-        PgType = "Target"
-        Array = $PureFlashArray
+        Name = $TargetPgName
+        Array = $PureFlashArrayRest
         Credential = $PureAdminCredential
     }
     #$LatestTargetSnapshot Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=ProtectionGroupSnapshot
     $LatestTargetSnapshot = Submit-ProtectionGroup @ParamHash
     
-    if ($LatestTargetSnapshot -in 1,2,3) {
-        OutputLogData -category "WARN" -message "Skipping Protection Group $($Pg.Name) due to ERROR"
+    if ($LatestTargetSnapshot -in 1,2) {
+        OutputLogData -category "WARN" -message "Skipping Target Protection Group $TargetPgName due to ERROR"
         continue
     }
     else {
         $myAnswer = Read-Host "Recover latest snapshot at Target Flash Array ? ([Y] to continue or [N] to skip to next PG) "
         if ($myAnswer -notin ("Y", "y")) {
-            OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
+            OutputLogData -category "INFO" -message "Skipping Target Protection Group $TargetPgName."
             continue
         }
         else {
             #"Command sample that could be run:"
             #'New-Pfa2ProtectionGroup -Array $($PureFlashArrayObject) -Name ' + $($CustomerConfig.Customer) + 'To' + $PgSourceArrayShortNamePascalCase + ' -SourceNames ' + $($LatestTargetSnapshot.Name) 
             $ParamHash = @{
-                SnapshotType = "Target"
                 SourceSnapshot = $LatestTargetSnapshot
-                Array = $PureFlashArray
-                NewPgName = "$($CustomerConfig.Customer)To$PgSourceArrayShortNamePascalCase"
+                Array = $PureFlashArrayRest
+                NewPgName = "$($CustomerConfig.Customer)To$PgSourceFaNamePascalCase"
             }
             OutputLogData -category "INFO" -message "Derived parameters to use for recovery:"
             $ParamHash|Format-List
             $myAnswer = Read-Host "Continue ? ([Y] to continue or [N] to skip to next PG) "
             if ($myAnswer -notin ("Y", "y")) {
-                OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
+                OutputLogData -category "INFO" -message "Skipping Target Protection Group $TargetPgName."
                 continue
             }
             else {
@@ -378,21 +374,21 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
                     OutputLogData -category "INFO" -message "New source Protection Group $($NewSourceProtectionGroup.Name) details:"
                     $NewSourceProtectionGroup|Format-List
                     #$VolMembers Type: BaseType=
-                    $VolMembers = Get-Pfa2VolumeProtectionGroup -Array $PureFlashArray -GroupNames $NewSourceProtectionGroup.Name
+                    $VolMembers = Get-Pfa2VolumeProtectionGroup -Array $PureFlashArrayRest -GroupNames $NewSourceProtectionGroup.Name
                     
                     $VolMemberNames = $VolMembers.Member.Name
                     OutputLogData -category "INFO" -message "Volumes to connect:"
                     $VolMemberNames
                     $myAnswer = Read-Host "Connect Volumes ? ([Y] to continue or [N] to skip to next PG) "
                     if ($myAnswer -notin ("Y", "y")) {
-                        OutputLogData -category "INFO" -message "Skipping Protection Group $($Pg.Name)."
+                        OutputLogData -category "INFO" -message "Skipping Target Protection Group $TargetPgName."
                         continue
                     }
                     else {
                         $ParamHash = @{
                             VolNames = $VolMemberNames
-                            ConfigMembers = $Pg.Members
-                            Array = $PureFlashArray
+                            ConfigMembers = $Pg.PgVolumes
+                            Array = $PureFlashArrayRest
                             ArrayDetails = $PureFlashArrayDetails
                         }
                         # If all went according to plan, "$ConnectedVolumes" will be an array of Pure Volume PSObjects as returned
@@ -415,5 +411,5 @@ ForEach ($Pg in $CustomerConfig.TargetProtectionGroups) {
 }
 
 
-Disconnect-Pfa2Array -Array $PureFlashArrayObject
-if ($?) {OutputLogData -category "INFO" -message "Disconnected from $($CustomerConfig.TargetFlashArray)."}
+Disconnect-Pfa2Array -Array $PureFlashArrayRest
+if ($?) {OutputLogData -category "INFO" -message "Disconnected from $($Pg.TargetFaFqdn)."}
