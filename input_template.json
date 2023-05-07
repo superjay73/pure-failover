@@ -1,0 +1,26 @@
+{    
+    "Customer": "Pgtest",
+    "TargetFlashArray": "DrSite-pure02.test.net",
+    "TargetProtectionGroups": [
+        {
+            "Name": "LocalSite-pure02:RPL-VMSTOR00-PGTEST",
+            "Members": [
+                {
+                    "Name":"LocalSite-pure02:HOSVMHPRD_DS_PGTEST",
+                    "ConnectToHosts":[],
+                    "ConnectToHostGroups":["CRPVMHPRD-Cluster"]
+                }
+            ]
+        },
+        {
+            "Name": "LocalSite-pure04:RPL-VMSTOR00-PGTEST",
+            "Members": [
+                {
+                    "Name":"LocalSite-pure04:CRPVMHPRD-DS-PGTEST",
+                    "ConnectToHosts":[],
+                    "ConnectToHostGroups":["CRPVMHPRD-Cluster"]
+                }
+            ]
+        }
+    ]
+}
