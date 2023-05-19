@@ -240,70 +240,6 @@ Function Submit-Snapshot {
 Function Connect-Volumes {
     [CmdletBinding()]
     param (
-        [Parameter(Mandatory)]
-        [string[]]$VolNames,
-        [Parameter(Mandatory)]
-        [System.Array]$ConfigMembers,
-        [Parameter(Mandatory)]
-        [PureStorage.FlashArray.Rest.Rest2Api]$Array,
-        [Parameter(Mandatory)]
-        [PureStorage.FlashArray.Rest.Model.ModelsBase]$ArrayDetails
-    )
-    # Initialize empty array to store Volume objects that become connected
-    $ConnectedVols = @()
-    $connection_counter = 0
-    ForEach ($VolName in $VolNames) {
-        $ConfigMembers|ForEach-Object {
-            #if ($_.VolName.split(':')[1] -eq $VolName) {
-            if ($_.VolName -eq $VolName) {
-                #Found expected match, i.e., this VolName is in customer config
-                if ($_.TargetHosts.Count -gt 0) {
-                    ForEach ($HostName in $_.TargetHosts) {
-                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostNames $HostName
-                        if ($Connection) {
-                            $connection_counter += 1
-                        }
-                        else {
-                            $myvarError = $Error[0].Exception.Message
-                            OutputLogData -category "ERROR" -message "$myvarError"
-                        }
-                    }
-                }
-                elseif ($_.TargetHostGroups.Count -gt 0) {
-                    ForEach ($HostGroupName in $_.TargetHostGroups) {
-                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $VolName -HostGroupNames $HostGroupName
-                        if ($Connection) {
-                            $connection_counter += 1
-                        }
-                        else {
-                            $myvarError = $Error[0].Exception.Message
-                            OutputLogData -category "ERROR" -message "$myvarError"
-                        }
-                    }
-                }
-                else {
-                    OutputLogData -category "WARN" -message "No command will be run because the config specifies nothing to connect to."
-                }
-            }
-        }
-        # ConnectedVol Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Volume
-    }
-    if ($connection_counter -gt 0) {
-        $ConnectedVol = $VolName|Get-Pfa2Volume -Array $Array
-        $ConnectedVols += $ConnectedVol
-    }
-    if ($ConnectedVols.Count -gt 0) {
-        ForEach ($ConnectedVol in $ConnectedVols) {
-            $ConnectedVolPredictedNAA = CalculateVsphereNaa -Array $Array -ArrayDetails $ArrayDetails -Volume $ConnectedVol
-            $ConnectedVol|Add-Member -MemberType NoteProperty -Name CalculatedVsphereNaa -Value $ConnectedVolPredictedNAA
-        }
-    }
-    return $ConnectedVols
-}
-
-Function Connect-Volumes2 {
-    [CmdletBinding()]
-    param (
         #[Parameter(Mandatory)]
         #[string[]]$VolNames,
         [Parameter(Mandatory)]
@@ -551,7 +487,7 @@ ForEach ($Pg in $RecoveredPgs) {
         #'Param Hash for function'
         #$ParamHash|Format-List
         #$ConnectedVolumes = "A","B","C"
-        $ConnectedVolumes = Connect-Volumes2 @ParamHash
+        $ConnectedVolumes = Connect-Volumes @ParamHash
         if ($ConnectedVolumes) {
             ForEach ($V in $ConnectedVolumes) {
                 OutputLogData -category "INFO" -message "Volumes successfully connected:"
