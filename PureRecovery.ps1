@@ -213,7 +213,9 @@ Function Submit-Snapshot {
         [Parameter(Mandatory)]
         [PureStorage.FlashArray.Rest.Rest2Api]$Array
     )
-    $ProtectionGroup = Get-Pfa2ProtectionGroup -Array $Array -Name $NewPgName
+    #Force silence on error as this is just a test and don't want to un-necessarily alarm anyone with all the red
+    #error text.
+    $ProtectionGroup = Get-Pfa2ProtectionGroup -Array $Array -Name $NewPgName -ErrorAction SilentlyContinue
     if ($ProtectionGroup) {
         OutputLogData -category "WARN" -message "Protection Group $NewPgName already exists at $($Array.ArrayName)"
         $myAnswer = Read-Host "Treat it as if just recovered ? ([Y] to continue or [N] to skip to next PG) "
@@ -251,47 +253,45 @@ Function Connect-Volumes {
     )
     # Initialize empty array to store Volume objects that become connected
     $ConnectedVols = @()
-    $connection_counter = 0
-    #ForEach ($VolName in $VolNames) {
-        $ConfigMembers|ForEach-Object {
-            #if ($_.VolName.split(':')[1] -eq $VolName) {
-            #if ($_.VolName -eq $VolName) {
-                #Found expected match, i.e., this VolName is in customer config
-                if ($_.TargetHosts.Count -gt 0) {
-                    ForEach ($HostName in $_.TargetHosts) {
-                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostNames $HostName
-                        if ($Connection) {
-                            $connection_counter += 1
-                        }
-                        else {
-                            $myvarError = $Error[0].Exception.Message
-                            OutputLogData -category "ERROR" -message "$myvarError"
-                        }
-                    }
-                }
-                elseif ($_.TargetHostGroups.Count -gt 0) {
-                    ForEach ($HostGroupName in $_.TargetHostGroups) {
-                        $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
-                        if ($Connection) {
-                            $connection_counter += 1
-                        }
-                        else {
-                            $myvarError = $Error[0].Exception.Message
-                            OutputLogData -category "ERROR" -message "$myvarError"
-                        }
-                    }
+    #$connection_counter = 0
+    $ConfigMembers|ForEach-Object {
+        $connection_counter = 0
+        if ($_.TargetHosts.Count -gt 0) {
+            ForEach ($HostName in $_.TargetHosts) {
+                $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostNames $HostName
+                if ($Connection) {
+                    $connection_counter += 1
                 }
                 else {
-                    OutputLogData -category "WARN" -message "No command will be run because the config specifies nothing to connect to."
+                    $myvarError = $Error[0].Exception.Message
+                    OutputLogData -category "ERROR" -message "$myvarError"
                 }
-            #}
+            }
         }
-        # ConnectedVol Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Volume
-    #}
-    if ($connection_counter -gt 0) {
-        $ConnectedVol = $VolName|Get-Pfa2Volume -Array $Array
-        $ConnectedVols += $ConnectedVol
+        #elseif here is problematic b/c we "might" specify both target hosts and target host groups
+        if ($_.TargetHostGroups.Count -gt 0) {
+            ForEach ($HostGroupName in $_.TargetHostGroups) {
+                $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
+                if ($Connection) {
+                    $connection_counter += 1
+                }
+                else {
+                    $myvarError = $Error[0].Exception.Message
+                    OutputLogData -category "ERROR" -message "$myvarError"
+                }
+            }
+        }
+        #else {
+        #    OutputLogData -category "WARN" -message "No command will be run because the config specifies nothing to connect to."
+        #}
+        if ($connection_counter -gt 0) {
+            $ConnectedVol = $_.VolName|Get-Pfa2Volume -Array $Array
+            $ConnectedVols += $ConnectedVol
+        }
     }
+    # ConnectedVol Type: BaseType=PureStorage.FlashArray.Rest.Model.ModelsBase, Name=Volume
+
+
     if ($ConnectedVols.Count -gt 0) {
         ForEach ($ConnectedVol in $ConnectedVols) {
             $ConnectedVolPredictedNAA = CalculateVsphereNaa -Array $Array -ArrayDetails $ArrayDetails -Volume $ConnectedVol
@@ -480,7 +480,7 @@ ForEach ($Pg in $RecoveredPgs) {
             ArrayDetails = $Pg.PgPureFlashArrayDetails
         }
         # If all went according to plan, "$ConnectedVolumes" will be an array of Pure Volume PSObjects as returned
-        # by the command "Get-Pfa2Volume", but with one additional property added, that being the "CalculcatedVsphereNaa"
+        # by the command "Get-Pfa2Volume", but with one additional property added, that being the "CalculatedVsphereNaa"
         # that we intend to use later on when interacting with vCenter in order to match the Pure volume with a disk
         # device in vCenter.
         ## DEBUG ##
@@ -497,13 +497,14 @@ ForEach ($Pg in $RecoveredPgs) {
             $ConnectedPgs += $ConnectedPg
         }
         else {
-            OutputLogData -category "WARN" -message "No Volumes successfully connected for Protection Group $($PG.PgName)."
+            OutputLogData -category "WARN" -message "No Volumes successfully connected for Protection Group $($Pg.PgName)."
         }
     }
 }
 if ($ConnectedPgs) {
     OutputLogData -category "INFO" -message "Connected Protection Groups details:"
     $ConnectedPgs|Format-List
+    $ConnectedPgs.ConnectedPgVolumes.CalculatedVsphereNaa
 }
 
 
