@@ -125,12 +125,9 @@ Function Out-CustomerConfig
         OutputLogData -category "INFO" -message "  Target Flash Array: $($_.TargetFaName)"
         $_.PgVolumes|ForEach-Object {
             OutputLogData -category "INFO" -message "  Protected Volume: $($_.VolName)"
-
-            $_.TargetHosts|ForEach-Object {
-                OutputLogData -category "INFO" -message "    Connect to Host: $($_)"
-            }
             $_.TargetHostGroups|ForEach-Object {
-                OutputLogData -category "INFO" -message "    Connect to HostGroup: $($_)"
+                OutputLogData -category "INFO" -message "    Connect to PureHostGroup: $($_.PureHostGroup)"
+                OutputLogData -category "INFO" -message "    Related vSphere HA Cluster: $($_.VsphereHaClus)"
             }
         }
     }
@@ -256,21 +253,8 @@ Function Connect-Volumes {
     #$connection_counter = 0
     $ConfigMembers|ForEach-Object {
         $connection_counter = 0
-        if ($_.TargetHosts.Count -gt 0) {
-            ForEach ($HostName in $_.TargetHosts) {
-                $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostNames $HostName
-                if ($Connection) {
-                    $connection_counter += 1
-                }
-                else {
-                    $myvarError = $Error[0].Exception.Message
-                    OutputLogData -category "ERROR" -message "$myvarError"
-                }
-            }
-        }
-        #elseif here is problematic b/c we "might" specify both target hosts and target host groups
         if ($_.TargetHostGroups.Count -gt 0) {
-            ForEach ($HostGroupName in $_.TargetHostGroups) {
+            ForEach ($HostGroupName in $_.TargetHostGroups.PureHostGroup) {
                 $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
                 if ($Connection) {
                     $connection_counter += 1
@@ -426,7 +410,7 @@ ForEach ($Pg in $VerifiedPgs) {
             #$VolMembers Type: BaseType=
             $VolMembers = Get-Pfa2VolumeProtectionGroup -Array $PureFlashArrayRest -GroupNames $NewSourceProtectionGroup.Name
             ForEach ($Vol in $Pg.PgVolumes) {
-                $VolMembers.Member|Add-Member -Name TargetHosts -Value $Vol.TargetHosts -MemberType NoteProperty
+                #$VolMembers.Member|Add-Member -Name TargetHosts -Value $Vol.TargetHosts -MemberType NoteProperty
                 $VolMembers.Member|Add-Member -Name TargetHostGroups -Value $Vol.TargetHostGroups -MemberType NoteProperty
             }
 
