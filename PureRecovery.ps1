@@ -118,7 +118,7 @@ Function Out-CustomerConfig
         [PSCustomObject]$Config
     )
     OutputLogData -category "INFO" -message "------------ Customer Config for $($Config.Customer) ---------------------"
-    #OutputLogData -category "INFO" -message "Target Flash Array: $($Config.TargetFlashArray)"
+    OutputLogData -category "INFO" -message "Target vCenter: $($Config.TargetVcenterFqdn)"
     $Config.ProtectionGroups|ForEach-Object {
         OutputLogData -category "INFO" -message "Protection Group: $($_.PgName)"
         OutputLogData -category "INFO" -message "  Source Flash Array: $($_.SourceFaName)"
@@ -127,7 +127,7 @@ Function Out-CustomerConfig
             OutputLogData -category "INFO" -message "  Protected Volume: $($_.VolName)"
             $_.TargetHostGroups|ForEach-Object {
                 OutputLogData -category "INFO" -message "    Connect to PureHostGroup: $($_.PureHostGroup)"
-                OutputLogData -category "INFO" -message "    Related vSphere HA Cluster: $($_.VsphereHaClus)"
+                OutputLogData -category "INFO" -message "    Related vCenter HA Cluster: $($_.VcenterHaClus)"
             }
         }
     }
@@ -138,6 +138,7 @@ Function Out-CustomerConfig
 Function ValidateCustomerConfig ($CustomerConfig) {
     OutputLogData -category "INFO" -message "------------ Validating Customer Config for $($CustomerConfig.Customer) -------------------"
 }
+
 
 Function Connect-PureFlashArray {
     [CmdletBinding()]
@@ -255,7 +256,16 @@ Function Connect-Volumes {
         $connection_counter = 0
         if ($_.TargetHostGroups.Count -gt 0) {
             ForEach ($HostGroupName in $_.TargetHostGroups.PureHostGroup) {
-                $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
+                $ExistingConn = Get-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
+                if (!$ExistingConn) {
+                    $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $HostGroupName
+                }
+                else {
+                    OutputLogData -category "WARN" -message "Volume $($_.VolName) already connected to Pure Host Group $HostGroupName at $($Array.ArrayName)"
+                    OutputLogData -category "WARN" -message "This connection will be treated as if it were just made."
+                    Start-Sleep -Seconds 5 #Just give user a chance to digest above warning.
+                    $Connection = $ExistingConn
+                }
                 if ($Connection) {
                     $connection_counter += 1
                 }
@@ -265,9 +275,7 @@ Function Connect-Volumes {
                 }
             }
         }
-        #else {
-        #    OutputLogData -category "WARN" -message "No command will be run because the config specifies nothing to connect to."
-        #}
+
         if ($connection_counter -gt 0) {
             $ConnectedVol = $_.VolName|Get-Pfa2Volume -Array $Array
             $ConnectedVols += $ConnectedVol
@@ -307,7 +315,19 @@ Function CalculateVsphereNaa {
 # Main Program                                                                #
 #-----------------------------------------------------------------------------#
 
-$myvarDivider = "---------------------------------------------------------------------"
+$myvarDivider = "----------------------------------------------------------------------------"
+
+
+# This will minimize those incredibly annoying and verbose certificate warnings we
+# always get because our vCenter instances are using self-signed certs.
+Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -Scope Session -Confirm:$false|Out-Null
+
+# This will suppress VMware Customer Experience Improvement Program information and set
+# up to not participate in it.
+Set-PowerCLIConfiguration -ParticipateInCEIP $False -Scope Session -Confirm:$False|Out-Null
+
+
+
 #$CustomerConfig Type: BaseType=System.Object, Name=PSCustomObject
 $CustomerConfig = ConvertFrom-Json -InputObject (Get-Content $inputfile -Raw)
 Out-CustomerConfig -Config $CustomerConfig
@@ -386,7 +406,7 @@ ForEach ($Pg in $VerifiedPgs) {
         Array = $Pg.PgPureFlashArrayRest
         NewPgName = "$($CustomerConfig.Customer)To$PgSourceFaNamePascalCase"
     }
-    OutputLogData -category "INFO" -message "Derived parameters to use for recovery:"
+    OutputLogData -category "INFO" -message "Derived parameters to use for PG recovery:"
     $ParamHash|Format-List
     $myAnswer = Read-Host "Continue ? ([Y] to continue or [N] to skip to next PG) "
     if ($myAnswer -notin ("Y", "y")) {
@@ -445,7 +465,7 @@ ForEach ($Pg in $RecoveredPgs) {
     $ConnectedPg = $Pg
     #$VolMemberNames = $VolMembers.Member.Name
     $VolMemberNames = $Pg.PgVolumes.VolName
-    OutputLogData -category "INFO" -message "Volumes to connect:"
+    OutputLogData -category "INFO" -message "Volumes to connect for Protection Group [$($Pg.PgName)]:"
     $VolMemberNames
     $myAnswer = Read-Host "Connect Volumes ? ([Y] to continue or [N] to skip to next PG) "
     if ($myAnswer -notin ("Y", "y")) {
@@ -474,7 +494,7 @@ ForEach ($Pg in $RecoveredPgs) {
         $ConnectedVolumes = Connect-Volumes @ParamHash
         if ($ConnectedVolumes) {
             ForEach ($V in $ConnectedVolumes) {
-                OutputLogData -category "INFO" -message "Volumes successfully connected:"
+                OutputLogData -category "INFO" -message "Volumes successfully connected for Protection Group [$($Pg.PgName)]:"
                 $V|Format-List
             }
             $ConnectedPg|Add-Member -Name ConnectedPgVolumes -MemberType NoteProperty -Value $ConnectedVolumes
@@ -488,10 +508,162 @@ ForEach ($Pg in $RecoveredPgs) {
 if ($ConnectedPgs) {
     OutputLogData -category "INFO" -message "Connected Protection Groups details:"
     $ConnectedPgs|Format-List
-    $ConnectedPgs.ConnectedPgVolumes.CalculatedVsphereNaa
+    #$ConnectedPgs.ConnectedPgVolumes.CalculatedVsphereNaa
 }
 
 
+
+#ForEach ($ArrayRest in $VerifiedPgs.PgPureFlashArrayRest) {
+#    OutputLogData -category "INFO" -message "Disconnecting from $($ArrayRest.ArrayName)..."
+#    Disconnect-Pfa2Array -Array $ArrayRest
+#    if ($?) {OutputLogData -category "INFO" -message "...Disconnected Successfully."}
+#}
+
+OutputLogData -category "INFO" -message $myvarDivider
+OutputLogData -category "INFO" -message "----------------- Pure ops complete, now switching to vCenter -------------------"
+OutputLogData -category "INFO" -message $myvarDivider
+OutputLogData -category "INFO" -message "Credentials will be requested to sign into the target vCenter.  Once authenticated,`
+                           for each connected protection group's connected volumes, several verification steps`
+                           will be performed and if passed then the volume will be re-signatured and mounted as`
+                           a vmfs datastore for all active hosts in the related vCenter HA cluster. "
+
+$myAnswer = Read-Host "Press [Y] to continue or [N] to exit the program "
+if ($myAnswer -notin ("Y", "y")) {exit}
+
+$vCenterAdminCred = Get-Credential -Message "Enter credentials with admin rights in vCenter $($CustomerConfig.TargetVcenterFqdn) :"
+
+# Must connect to vCenter here:
+OutputLogData -category "INFO" -message "Connecting to vCenter $($CustomerConfig.TargetVcenterFqdn) ..."
+$vCenterObject = Connect-VIServer -Server $($CustomerConfig.TargetVcenterFqdn) -Credential $vCenterAdminCred
+if (!$vCenterObject)
+{   # error handling
+    $myvarError = $Error[0].Exception.Message
+    OutputLogData -category "ERROR" -message "$myvarError"
+    exit
+}
+else #...otherwise show confirmation
+{
+    OutputLogData -category "INFO" -message "Connected."
+}
+
+
+ForEach ($Pg in $ConnectedPgs) {
+    OutputLogData -category "INFO" -message "Processing Connected Protection Group [$($Pg.PgName)]..."
+    ForEach ($ConnectedVol in $Pg.ConnectedPgVolumes) {
+        OutputLogData -category "INFO" -message "Processing Connected Volume [$($ConnectedVol.Name)]..."
+        if ($ConnectedVol.Name -in $Pg.PgVolumes.VolName) {
+            $HostGroupPairings = ($Pg.PgVolumes|Where-Object {$_.VolName -eq $($ConnectedVol.Name)}).TargetHostGroups
+            $HostGroupPairings|ForEach-Object {
+                $Pairing = $_
+                $Cluster = Get-Cluster -Name $Pairing.VcenterHaClus
+                $ClusterHosts = $Cluster|Get-VMHost|Where-Object {($_.ConnectionState -eq 'Connected')}
+                $PureHosts = Get-Pfa2HostHostGroup -GroupNames $Pairing.PureHostGroup
+                $ClusterHosts|ForEach-Object {
+                    $ClusterHost = $_
+                    if ($ClusterHost.Name.split('.')[0].ToLower() -notin $PureHosts.Member.Name.split('.').ToLower()) {
+                        OutputLogData -category "WARN" -message "VMware Host $($ClusterHost.Name) not found in Pure Host Group $($Pairing.PureHostGroup)"
+                        OutputLogData -category "WARN" -message "The implication is that $($ClusterHost.Name) may not have access to the Pure Volume $($ConnectedVol.Name)"
+                    }
+                    else {
+                        $Esx = $ClusterHost
+                    }
+                }
+                OutputLogData -category "INFO" -message "Details for ESX host that will be used for operations for HA Cluster [$($Cluster.Name)] :"
+                $Esx|Select-Object Name,ConnectionState,Model,Parent|Format-List
+
+                # Here, we don't blindly rescan all HBA's on all ESX hosts that are members of the VMware HA cluster/Pure Host Group pairing
+                # that we are currently working with.  Why ?  It is a costly operation, and depending on the sequence of events and also timing
+                # (could be other storage-related operations going on in vCenter that may have already rescanned), we might find that all of
+                # the ESX hosts are already aware of the storage device that may or may not have just been presented from Pure.  Here, leverage
+                # PowerCLI to check and see if our chosen ESX host for operations already sees a device whose CanonicalName property matches
+                # our Connected Volume's CalculatedVsphereNaa property.  If so, we'll skip the rescan of all HBA's of every host.  If not,
+                # we'll perform that operation, sleep 5 seconds, then re-confirm visibility before moving on.
+
+                $expectedLunObj = $Esx|Get-ScsiLun|Where-Object {$_.LunType -eq "disk" -and $_.Vendor -eq "PURE" -and $_.CanonicalName -eq "$($ConnectedVol.CalculatedVsphereNaa)"}|Select-Object -Property CanonicalName,CapacityGB,Vendor,LunType,Model
+                if ($null -eq $expectedLunObj) {
+                    OutputLogData -category "INFO" -message "Connected Volume not seen by ESX host - will now rescan all HBA's on all hosts in HA Cluster [$($Cluster.Name)]"
+                    OutputLogData -category "INFO" -message "Please be patient as the rescan operation may easily take several minutes depending on time-of-day and number of hosts..."
+                    Start-Sleep -s 10
+                    $Cluster|Get-VMHost|Get-VMHostStorage -RescanAllHba -ErrorAction Stop  # This may take several minutes to complete...
+                    Start-Sleep -s 5  # Sleep 5 seconds prior to next test attempt...
+                    $expectedLunObj = $Esx|Get-ScsiLun|Where-Object {$_.LunType -eq "disk" -and $_.Vendor -eq "PURE" -and $_.CanonicalName -eq "$($ConnectedVol.CalculatedVsphereNaa)"}|Select-Object -Property CanonicalName,CapacityGB,Vendor,LunType,Model
+                }
+
+                # Now check...
+                if ($null -eq $expectedLunObj) {
+                    OutputLogData -category "ERROR" -message "Unable to positively ID the Connected Volume for this pairing based on Canonical Name, so skipping this pairing."
+                    continue # continue on with next iteration of innermost loop, which is $HostGroupPairings.
+                }
+                else {
+                    $hostStorage = Get-View -ID $Esx.ExtensionData.ConfigManager.StorageSystem
+                    
+                    # Days are long gone by where we would have multiple extents, so only include volumes with an Extent
+                    # Count equal to 1, period.
+                    OutputLogData -category "INFO" -message "Will now query [$($Esx.Name)] host storage for unresolved VMFS volumes."
+                    OutputLogData -category "INFO" -message "Please be patient as the query operation may take 30-120 seconds depending on time-of-day..."
+                    $unresolvedVolumes = $hostStorage.QueryUnresolvedVmfsVolume()|Where-Object {$_.Extent.Count -eq 1} -ErrorAction Stop # This may take 30-120 secs to return....
+                    if ($null -eq $unresolvedVolumes) {
+                        OutputLogData -category "WARN" -message "There are no unresolved VMFS volumes visible for this host's [$($Esx.Name)] storage. `
+                           Something unexpected has occurred.  For example, perhaps the Connected Pure Volume $(ConnectedVol.Name) ` simply never `
+                           had a VMFS formatted on it.  That would be very odd, but possible.  Skipping this pairing..."
+                    }
+                    else {
+                        ForEach ($unresolvedVolume in $unresolvedVolumes) {
+                            ## DEBUG - next 4 lines ##
+                            ##Write-Host "EXTENT COUNT:"
+                            ##$unresolvedVolume.Extent.Count
+                            ##$unresolvedVolume.Extent[0].Device.DiskName
+                            ##Start-Sleep -s 10
+                            # Remember, there should only be 1 single Extent in Extent list, so use ".Extent[0]"
+                            if ($unresolvedVolume.Extent[0].Device.DiskName -eq $ConnectedVol.CalculatedVsphereNaa) {
+                                if ($unresolvedVolume.ResolveStatus.Resolvable -eq $True) {
+                                    $volToResignature = $unresolvedVolume
+                                }
+                                else {
+                                    $volToResignature = "NOT_RESOLVABLE"
+                                }
+                            }
+                            else {
+                                $volToResignature = "NOT_MATCHED"
+                            }
+
+                            if ($volToResignature -eq "NOT_RESOLVABLE") {
+                                OutputLogData -category "ERROR" -message "Unresolved VMFS volume on Connected Pure Volume [$($ConnectedVol.Name)] is not resolvable."
+                            }
+                            elseif ($volToResignature -eq "NOT_MATCHED") {
+                                OutputLogData -category "ERROR" -message "No Unresolved VMFS volume found that matches NAA of Connected Pure Volume [$($ConnectedVol.Name)]."
+                            }
+                            else {
+                                $esxCli = $Esx|Get-EsxCli -V2 -ErrorAction Stop  # Get handle to EsxCli
+                                $resigArgs = $esxCli.storage.vmfs.snapshot.resignature.createargs()
+                                $resigArgs.volumelabel = $volToResignature.VmfsLabel
+                                OutputLogData -category "INFO" -message "Volume to be resignatured and resignature operation arguments :"
+                                $volToResignature|Format-List
+                                $resigArgs
+                                $myAnswer = Read-Host "Press [Y] to resignature the above VMFS Volume with Label [$($unresolvedVolume.VmfsLabel)], or [N] to skip the resignature operation "
+                                if ($myAnswer -in ("Y", "y")) {
+                                    ##$esxCli.storage.vmfs.snapshot.resignature.invoke($resigArgs)|Out-Null
+                                    ##$esxCli.storage.vmfs.snapshot.resignature.invoke($resigArgs)
+                                    Start-sleep -s 5
+                                    ## ONE BIG QUESTION HERE - does the VMFS rescan need to occur for all Cluster hosts, or, just the one we picked to work with.
+                                    ##$Esx|Get-VMHostStorage -RescanVMFS -ErrorAction Stop|Out-Null
+                                    ##$Esx|Get-VMHostStorage -RescanVMFS -ErrorAction Stop
+                                }
+                                else {
+                                    OutputLogData -category "INFO" -message "User chose to skip resig operation for resolvable unresolved VMFS volume on Connected Pure Volume [$($ConnectedVol.Name)]."
+                                    continue # continue on with next iteration of innermost loop, which is ForEach of $unresolvedVolumes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+OutputLogData -category "INFO" -message "Disconnecting from vCenter $($CustomerConfig.TargetVcenterFqdn)..."
+Disconnect-VIServer -Server $($CustomerConfig.TargetVcenterFqdn) -Confirm:$False
 
 ForEach ($ArrayRest in $VerifiedPgs.PgPureFlashArrayRest) {
     OutputLogData -category "INFO" -message "Disconnecting from $($ArrayRest.ArrayName)..."
