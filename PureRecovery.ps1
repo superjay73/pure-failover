@@ -380,8 +380,8 @@ ForEach ($Pg in $CustomerConfig.ProtectionGroups) {
 OutputLogData -category "INFO" -message ""
 OutputLogData -category "INFO" -message $myvarDivider
 OutputLogData -category "INFO" -message "Verified Protection Groups ready for recovery:"
-$VerifiedPgs|Format-List
-#$CustomerConfig.ProtectionGroups|Format-List
+#$VerifiedPgs|Format-List
+$VerifiedPgs|Select-Object -Property PgName,SourceFaName,SourceFaFqdn,TargetFaName,TargetFaFqdn,PgVolumes,PgLatestTargetSnapshot|Format-List
 
 # Maybe do this:
 $RecoveredPgs = @()
@@ -454,7 +454,8 @@ if ($RecoveredPgs.Count -eq 0) {
     exit
 }
 OutputLogData -category "INFO" -message "Recovered Protection Groups details:"
-$RecoveredPgs|Format-List
+#$RecoveredPgs|Format-List
+$RecoveredPgs|Select-Object -Property PgName,SourceFaName,SourceFaFqdn,TargetFaName,TargetFaFqdn,PgVolumes|Format-List
 
 
 $ConnectedPgs = @()
@@ -494,7 +495,8 @@ ForEach ($Pg in $RecoveredPgs) {
         if ($ConnectedVolumes) {
             ForEach ($V in $ConnectedVolumes) {
                 OutputLogData -category "INFO" -message "Volumes successfully connected for Protection Group [$($Pg.PgName)]:"
-                $V|Format-List
+                #$V|Format-List
+                $V|Select-Object -Property VcenterHaClus,PureHostGroup,CalculatedVsphereNaa,Name,ConnectionCount,Created,Serial,Source|Format-List
             }
             $ConnectedPg|Add-Member -Name ConnectedPgVolumes -MemberType NoteProperty -Value $ConnectedVolumes
             $ConnectedPgs += $ConnectedPg
@@ -516,7 +518,8 @@ if ($ConnectedPgs.Count -eq 0) {
 }
 
 OutputLogData -category "INFO" -message "Connected Protection Groups details:"
-$ConnectedPgs|Format-List
+#$ConnectedPgs|Format-List
+$ConnectedPgs|Select-Object -Property PgName,SourceFaName,SourceFaFqdn,TargetFaName,TargetFaFqdn,PgVolumes,ConnectedPgVolumes|Format-List
 
 
 OutputLogData -category "INFO" -message $myvarDivider
