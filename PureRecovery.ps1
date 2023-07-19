@@ -709,7 +709,6 @@ ForEach ($ResigVolObj in $ResigVols) {
     $SearchSpec = New-Object VMware.Vim.HostDatastoreBrowserSearchSpec
     $SearchSpec.MatchPattern = "*.vmx"
     $DatastorePath = "[" + $dsView.Summary.Name + "]"
-    #$SearchResult = $dsBrowserView.SearchDatastoreSubFolders($DatastorePath, $SearchSpec)
     $SearchResult = $dsBrowserView.SearchDatastoreSubFolders($DatastorePath, $SearchSpec)|Where-Object {$_.FolderPath -notmatch ".snapshot"}|ForEach-Object {$_.FolderPath + ($_.File|Select-Object Path).Path}
     OutputLogData -category "INFO" -message "Datastore Browser Search found these Virtal Machines to Register:"
     ForEach ($vmxFilePath in $SearchResult) {
@@ -720,13 +719,23 @@ ForEach ($ResigVolObj in $ResigVols) {
     if ($myAnswer -in ("Y", "y")) {
         ForEach ($vmxFilePath in $SearchResult) {
             $vmName = [System.IO.Path]::GetFileNameWithoutExtension("$vmxFilePath")
-            $ExistingVmObj = Get-VM -Name "$vmName"
-            if ($null -eq $ExistingVmObj){
-                OutputLogData -category "INFO" -message "Registering VM named [$vmName] with ESX Host [$($ResigVolObj.EsxHost.Name)]..."
-                New-VM -VMFilePath $vmxFilePath -VMHost $ResigVolObj.EsxHost -Location "Discovered virtual machine"
-            }
-            else {
+            # The try/catch use is required here, Get-VM returns a non-terminating error by default if no VM
+            # object is found.  We set a default ErrorAction of "Stop" for safety at the top of this entire
+            # script, so we have to catch this error, and we expect to get this error so this just looks a bit
+            # janky.
+            try {
+                $ExistingVmObj = Get-VM -Name "$vmName"
                 OutputLogData -category "WARN" -message "Skipping VM [$vmName] as it appears to be already registered."
+            }
+            catch [VMware.VimAutomation.Sdk.Types.V1.ErrorHandling.VimException.VimException] {
+                OutputLogData -category "INFO" -message "Registering VM named [$vmName] with ESX Host [$($ResigVolObj.EsxHost.Name)]..."
+                $folderObj = Get-Folder -Name "Discovered virtual machine"
+                # Note that -VMFilePath param expects a string, -VMHost expects an object, -Location expects an object.
+                $newVmObj = New-VM -VMFilePath "$vmxFilePath" -VMHost $ResigVolObj.EsxHost -Location $folderObj
+            }
+            catch {
+                OutputLogData -category "ERROR" -message "An unhandled exception occurred:"
+                OutputLogData -category "ERROR" -message "$($Error[0].Exception)"
             }
         }
     }
