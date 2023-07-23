@@ -717,6 +717,8 @@ ForEach ($ResigVolObj in $ResigVols) {
     # Note the "`n" embedded in Read-Host string, which just forces a newline for readability.
     $myAnswer = Read-Host "`nPress [Y] to continue with registration, or [N] to browse the next Datastore "
     if ($myAnswer -in ("Y", "y")) {
+        $existingVmObjs = @()
+        $newVmObjs = @()
         ForEach ($vmxFilePath in $SearchResult) {
             $vmName = [System.IO.Path]::GetFileNameWithoutExtension("$vmxFilePath")
             # The try/catch use is required here, Get-VM returns a non-terminating error by default if no VM
@@ -724,19 +726,29 @@ ForEach ($ResigVolObj in $ResigVols) {
             # script, so we have to catch this error, and we expect to get this error so this just looks a bit
             # janky.
             try {
-                $ExistingVmObj = Get-VM -Name "$vmName"
+                $existingVmObj = Get-VM -Name "$vmName"
                 OutputLogData -category "WARN" -message "Skipping VM [$vmName] as it appears to be already registered."
+                $existingVmObjs += $existingVmObj
             }
             catch [VMware.VimAutomation.Sdk.Types.V1.ErrorHandling.VimException.VimException] {
                 OutputLogData -category "INFO" -message "Registering VM named [$vmName] with ESX Host [$($ResigVolObj.EsxHost.Name)]..."
                 $folderObj = Get-Folder -Name "Discovered virtual machine"
                 # Note that -VMFilePath param expects a string, -VMHost expects an object, -Location expects an object.
                 $newVmObj = New-VM -VMFilePath "$vmxFilePath" -VMHost $ResigVolObj.EsxHost -Location $folderObj
+                $newVmObjs += $newVmObj
             }
             catch {
                 OutputLogData -category "ERROR" -message "An unhandled exception occurred:"
                 OutputLogData -category "ERROR" -message "$($Error[0].Exception)"
             }
+        }
+        if ($existingVmObjs.Count -ne 0) {
+            OutputLogData -category "INFO" -message "Already registered Virtual Machines:"
+            $existingVmObjs|ForEach-Object {write-host $_.Name}
+        }
+        if ($newVmObjs.Count -ne 0) {
+            OutputLogData -category "INFO" -message "Newly registered Virtual Machines:"
+            $newVmObjs|ForEach-Object {write-host $_.Name}
         }
     }
     else {
