@@ -1,16 +1,29 @@
 <#
 .SYNOPSIS
-This script takes care of Pure Recovery.
+1. Recover Pure Flash Array Protection Groups at the target site.
+2. Connect, resignature, and mount datastore volumes recovered from latest snapshot.
+3. Search for and register any VMs found in the datastore(s).
 .DESCRIPTION
-Use Pure SDK2 to recover a DR customer.
-.PARAMETER help
-Displays a help message.
-.PARAMETER history
-Displays a release history for this script.
+This script facilitates the recovery at the target site for a customer paying for DR capability.
+A DR customer will have dedicated VMware datastores, backed by Pure Storage volumes that are members
+of a Pure Protection Group configured for the customer, with a periodic snapshot/replication schedule
+for replication to the target site.
+
+A configuration file in json format describes a given customer configuration and serves as input to
+this script.  The script will perform the following steps:
+
+1.  Display the configuration.
+2.  Connect to the target Flash Array and display the most recent snapshots available for recovery.
+3.  Recover each protection group at the target site.
+4.  Connect recovered volumes to the correct Pure Host Group representing a VMware HA cluster.
+5.  Connect to the target vCenter - and for each connected volume:
+    a.  Select an appropriate ESXi host to carry out operations.
+    b.  Rescan HBAs if necessary to positively ID the newly connected volume.
+    c.  Resignature the volume and mount as a datastore for all cluster hosts.
+    d.  Browse the datastore and register all VMs found in the datastore.
+
 .PARAMETER log
 Specifies that you want the output messages to be written in a log file as well as on the screen.
-.PARAMETER debugme
-Turns off SilentlyContinue on unexpected error messages.
 .PARAMETER inputfile
 The name of a required input file that provides the desired config for
 the target site.
@@ -24,37 +37,41 @@ The above example will recover the customer based on the input file
 https://epicor-corp.visualstudio.com/IT-Infrastructure/_git/
 .NOTES
 Author: Calhoun Clark (caclark@epicor.com)
+Requires: Pure Storage Powershell SDK2 2.16.12.0 (minimum version)
+Requires: VMware.PowerCLI 13.0.0 build 20829139 (tested/built using this version)
+Requires: The Pure Storage SDK2 requires these minimum PowerShell Versions:
+          - Windows 10,11 - 5.1.17134.858
+          - Windows Server 2022 - 5.1.20438.320
+          - Windows Server 2019 - 5.1.17763.1007
+          - Windows Server 2016 - 5.1.14393.3471
 #>
+
+# Minimum requirements for this script to execute.
+#Requires -Version 5.1
+#Requires -Modules VMware.VimAutomation.Core
+#Requires -Modules @{ ModuleName="PureStoragePowerShellSDK2"; ModuleVersion="2.16.12.0" } 
 
 #-----------------------------------------------------------------------------#
 # Parameters and Initial Setup                                                #
 #-----------------------------------------------------------------------------#
 
-
 # Parse Command Line
 # The "Param" block must be the first line of the script, period.
 Param
 (
-[parameter(mandatory = $false)] [switch]$help,
-[parameter(mandatory = $false)] [switch]$history,
 [parameter(mandatory = $false)] [switch]$log,
-[parameter(mandatory = $false)] [switch]$debugme,
-
 [parameter(mandatory = $true)] [string]$inputfile
 )
-
-# Stay Silent on non-terminating errors unless $debugme
-# Can be overridden with "-ErrorAction" param to cmdlets.
-#if (!$debugme) {$ErrorActionPreference = "SilentlyContinue"}
-#else {$ErrorActionPreference = "Continue"}
-if (!$debugme) {$ErrorActionPreference = "Stop"}
-else {$ErrorActionPreference = "Stop"}
 
 
 
 #-----------------------------------------------------------------------------#
 # Main Functions                                                              #
 #-----------------------------------------------------------------------------#
+
+Function date_time() {
+    return (Get-Date -UFormat "%Y-%m-%d_%I-%M-%S_%p").tostring()
+}
 
 Function OutputLogData
 {
@@ -70,12 +87,12 @@ Outputs messages to the screen and/or log file.
 This function is used to produce screen and log output which is categorized, time stamped and color coded.
 .NOTES
 Author: Stephane Bourdeaud (sbourdeaud@nutanix.com)
-.PARAMETER myCategory
+.PARAMETER category
 This the category of message being outputed. If you want color coding, use either "INFO", "WARN", "ERROR" or "SUM".
-.PARAMETER myMessage
+.PARAMETER message
 This is the actual message you want to display.
 .EXAMPLE
-PS> OutputLogData -mycategory "ERROR" -mymessage "You must specify a cluster name!"
+PS> OutputLogData -category "ERROR" -message "Input File does not exist."
 #>
 
     param
@@ -309,8 +326,12 @@ Function CalculateVsphereNaa {
 #-----------------------------------------------------------------------------#
 # Main Program                                                                #
 #-----------------------------------------------------------------------------#
-
+$myvarOutputLogFile = "PureRecovery-" + (date_time) + ".log"
 $myvarDivider = "----------------------------------------------------------------------------"
+# This script is typically executed by someone with admin level privileges in both
+# a Pure Flash Array and vCenter.  We do not want the default ErrorActionPreference of
+# "Continue" in play here.  Set this to "Stop".
+$ErrorActionPreference = "Stop"
 
 
 # This will minimize those incredibly annoying and verbose certificate warnings we
