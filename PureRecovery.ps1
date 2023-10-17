@@ -202,10 +202,10 @@ Function Submit-ProtectionGroup {
         return [int]2
     }
     else {#...otherwise...
-        $PgVolumeList = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
+        $PgVolumeListing = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
         OutputLogData -Category "INFO" -message "Found Protected Volumes:"
-        ForEach ($PgVolume in $PgVolumeList) {
-            OutputLogData -Category "INFO" -message "  Volume: $PgVolume"
+        ForEach ($vol in ($PgVolumeListing.split()|Select-Object -SkipLast 1)) {
+            OutputLogData -Category "INFO" -message "  Volume: $vol"
         }
         $PgSnapshots = Get-Pfa2ProtectionGroupSnapshot -Array $Array -Name $ProtectionGroup.Name
         $PgLatestSnapshot = $PgSnapshots[-1]
@@ -271,6 +271,9 @@ Function Connect-Volumes {
         $ExistingConn = Get-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $_.PureHostGroup
         if (!$ExistingConn) {
             Start-Sleep -s 20
+            write-host "$($_.VolName)"
+            $myAnswer = Read-Host "Continue ? ([Y] to continue or [N] to abort the mission if this looks weird.) "
+            if ($myAnswer -notin ("Y", "y")) {exit}
             $Connection = New-Pfa2Connection -Array $Array -VolumeNames $_.VolName -HostGroupNames $_.PureHostGroup
         }
         else {
@@ -446,10 +449,12 @@ ForEach ($Pg in $VerifiedPgs) {
             #$VolMembers Type: BaseType=
             $VolMembers = Get-Pfa2VolumeProtectionGroup -Array $PureFlashArrayRest -GroupNames $NewSourceProtectionGroup.Name
             ForEach ($Vol in $Pg.PgVolumes) {
-                #$VolMembers.Member|Add-Member -Name TargetHosts -Value $Vol.TargetHosts -MemberType NoteProperty
-                #$VolMembers.Member|Add-Member -Name TargetHostGroups -Value $Vol.TargetHostGroups -MemberType NoteProperty
-                $VolMembers.Member|Add-Member -Name PureHostGroup -Value $Vol.PureHostGroup -MemberType NoteProperty
-                $VolMembers.Member|Add-Member -Name VcenterHaClus -Value $Vol.VcenterHaClus -MemberType NoteProperty
+                ForEach ($MemberVolume in $VolMembers) {
+                    if ($Vol.VolName -eq $MemberVolume.Member.Name) {
+                        $MemberVolume.Member|Add-Member -Name PureHostGroup -Value $Vol.PureHostGroup -MemberType NoteProperty
+                        $MemberVolume.Member|Add-Member -Name VcenterHaClus -Value $Vol.VcenterHaClus -MemberType NoteProperty
+                    }
+                }
             }
 
             # This basically creates a copy of $Pg, but excluding the "PgLatestTargetSnapshot" property.
