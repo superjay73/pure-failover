@@ -331,6 +331,13 @@ Function CalculateVsphereNaa {
 #-----------------------------------------------------------------------------#
 $myvarOutputLogFile = "PureRecovery-" + (date_time) + ".log"
 $myvarDivider = "----------------------------------------------------------------------------"
+
+# Here, specify the string to be prepended to an existing source PG name to create any new
+# Protection Group created in the remote site Pure FlashArray when recovery occurs.
+# For example:
+# SITE1PURE02-SITE2PURE02-PG00-PGTEST becomes RECOVERED-SITE1PURE02-SITE2PURE02-PG00-PGTEST
+$myvarRecoveredPgPrefix = "RECOVERED-"
+
 # This script is typically executed by someone with admin level privileges in both
 # a Pure Flash Array and vCenter.  We do not want the default ErrorActionPreference of
 # "Continue" in play here.  Set this to "Stop".
@@ -413,18 +420,13 @@ $RecoveredPg = [PSCustomOBject]@{}
 
 ForEach ($Pg in $VerifiedPgs) {
     $TargetPgName = $Pg.SourceFaName + ':' + $Pg.PgName
-    $PgSourceFaNamePascalCase = (Get-Culture).TextInfo.ToTitleCase(($($Pg.SourceFaName) -Replace '[^0-9A-Z]', ' ')) -Replace ' '
-    #####
-    # Here, need to consider fresh connection to array, or just check if already have one so as not to keep doing that over and over.
-    # Actually, maybe not.  We should be able to specify the PureFlashArrayRest param now tied to this Pg object.
-    ####
 
     $ParamHash = @{
         SourceSnapshot = $Pg.PgLatestTargetSnapshot
-        #Array = $PureFlashArrayRest
         Array = $Pg.PgPureFlashArrayRest
-        NewPgName = "$($CustomerConfig.Customer)To$PgSourceFaNamePascalCase"
+        NewPgName = "$myvarRecoveredPgPrefix$($Pg.PgName)"
     }
+
     OutputLogData -category "INFO" -message "Derived parameters to use for PG recovery:"
     $ParamHash|Format-List
     $myAnswer = Read-Host "Continue ? ([Y] to continue or [N] to skip to next PG) "
