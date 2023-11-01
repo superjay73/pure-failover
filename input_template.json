@@ -4,7 +4,7 @@
     "TargetVcenterFqdn":"site2-vcenter.test.net",
     "ProtectionGroups": [
         {
-            "PgName":"SITE1PURE02-SITE2PURE02-PG-PGTEST",
+            "PgName":"SITE1PURE02-SITE2PURE02-PG00-PGTEST",
             "SourceFaName":"site1-pure02",
             "SourceFaFqdn":"site1-pure02.test.net",
             "TargetFaName":"site2-pure02",
@@ -14,11 +14,16 @@
                     "VolName": "SITE1HOSVMHPRD-DRSTOR00-PGTEST",
                     "PureHostGroup":"SITE2CRPVMHPRD-Cluster",
                     "VcenterHaClus":"SITE2_HA_CLUSTER"
+                },
+                {
+                    "VolName": "SITE1HOSVMHPRD-DRSTOR01-PGTEST",
+                    "PureHostGroup":"SITE2CRPVMHPRD-Cluster",
+                    "VcenterHaClus":"SITE2_HA_CLUSTER"
                 }
             ]
         },
         {
-            "PgName":"SITE1PURE04-SITE2PURE02-PG-PGTEST",
+            "PgName":"SITE1PURE04-SITE2PURE02-PG00-PGTEST",
             "SourceFaName":"site1-pure04",
             "SourceFaFqdn":"site1-pure04.test.net",
             "TargetFaName":"site2-pure02",
