@@ -37,7 +37,7 @@ The script is designed to be executed from either a Windows workstation or serve
 
 The "unit of work" here is one customer.  A config file describes the setup for one customer.  Depending in part on how many virtual machines they have to protect etc..., a given customer's virtual machines may be spread across more than one Datastore (and hence Pure volume).  Each customer will typically have one Pure Protection Group defined, with one or more Volumes protected.  Snapshot/replication scheduling/retention is on a per-Protection Group basis.  In some cases, a single customer may need alternate snapshot/replication scheduling, and in this case more than one Protection Group may be required.  In some cases, a customer may have virtual machines that are spread across Datastores whose backing Pure Volumes are each presented from different Pure Flash Arrays.  This scenario would also require multiple Protection Groups.
 
-The PureRecovery.ps1 script is utterly dependent on an accurate and properly formatted configuration file describing a protected customer.  Below is a sample file describing a fictitious customer "Pgtest".
+The PureRecovery.ps1 script depends on an accurate and properly formatted configuration file describing a protected customer.  Below is a sample file describing a fictitious customer "Pgtest":
 
 ```json
 {    
@@ -82,38 +82,41 @@ The PureRecovery.ps1 script is utterly dependent on an accurate and properly for
 }
 ```
 
-  "Site1" would be the source site and "Site2" the target (DR) site.  This customer has VMs spread across 3 Pure Volumes, and those Volumes are presented from 2 different Pure Flash Arrays in Site1.  A Protection Group in each Pure Flash Array is replicated to a single target Pure Flash Array at the target Site - Site2.
+  In the example configuration definition above, "Site1" is the source site and "Site2" is the target (DR) site.  Virtual Machines are spread across 3 Pure Volumes, and those Volumes are presented from 2 different Pure Flash Arrays in Site1.  A Protection Group in each Pure Flash Array is replicated to a single target Pure Flash Array at the target Site.  Keys and Values reference listed below:
 
 - Customer - Customer Name, for reference only.
 - SourceVcenterFqdn
-  - Case insensitive
-  - For reference only currently
+  - The fully qualified domain name of the source vCenter.
+  - For reference only at this time.
 - TargetVcenterFqdn
-  - Case insensitive
-  - Directly referenced, accuracy mandatory
+  - The fully qualified domain name of the target vCenter.
+  - Used as the value for the -Server parameter of the Connect-VIServer cmdlet.
 - ProtectionGroups
   - PgName
-    - Case sensitive
-    - Directly referenced, accuracy mandatory
+    - The name of the Pure Protection Group in the source Pure Flash Array.
+    - Case sensitive ! (due to use with PureCLI)
   - SourceFaName
-    - Case sensitive
-    - Directly referenced, accuracy mandatory
+    - The name of the source Pure Flash Array.
+    - Use what is seen in the UI at Settings = = > System.
+    - For reference only at this time.
   - SourceFaFqdn
-    - Case insensitive ???
-    - For reference only currently
+    - The fully qualified domain name of the source Pure Flash Array.
+    - For reference only at this time.
   - TargetFaName
-    - Case insensitive
-    - For reference only
+    - The name of the target Pure Flash Array.
+    - Use what is seen in the UI at Settings = = > System.
+    - For reference only at this time.
   - TargetFaFqdn
-    - Case insensitive
-    - Directly referenced, accuracy mandatory
+    - The fully qualified domain name of the target Pure Flash Array.
+    - Used as the value for the -Endpoint parameter of the Connect-Pfa2Array cmdlet.
   - PgVolumes
     - VolName
-      - Case sensitive
-      - Directly referenced, accuracy mandatory
+      - The name of a Pure Volume that is a member of this Protection Group.
+      - Used in multiple operations.
     - PureHostGroup
-      - Case sensitive
-      - Directly referenced, accuracy mandatory
+      - The name of the Pure Host Group at the **target** Pure Flash Array.
+      - The volume will be connected to this Pure Host Group at the target.
+      - The members of this Pure Host Group should be members of the corresponding VcenterHaClus specified below.
     - VcenterHaClus
-      - Case sensitive
-      - Directly referenced, accuracy mandatory
+      - The name of the vSphere HA Cluster at the **target** vCenter.
+      - Any virtual machines in the volume will be registered using a connected host in this vSphere HA Cluster.
