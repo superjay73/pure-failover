@@ -21,6 +21,7 @@ this script.  The script will perform the following steps:
     b.  Rescan HBAs if necessary to positively ID the newly connected volume.
     c.  Resignature the volume and mount as a datastore for all cluster hosts.
     d.  Browse the datastore and register all VMs found in the datastore.
+    e.  Give the user the option of either preserving all VMs bios.uuid, or generating new.
 
 .PARAMETER log
 Specifies that you want the output messages to be written in a log file as well as on the screen.
@@ -551,12 +552,12 @@ $ConnectedPgs|Select-Object -Property PgName,SourceFaName,SourceFaFqdn,TargetFaN
 
 
 OutputLogData -category "INFO" -message $myvarDivider
-OutputLogData -category "INFO" -message "----------------- Pure ops complete, now switching to vCenter -------------------"
+OutputLogData -category "INFO" -message "------------- Pure ops complete, now switching to vCenter -------------------"
 OutputLogData -category "INFO" -message $myvarDivider
-OutputLogData -category "INFO" -message "Credentials will be requested to sign into the target vCenter.  Once authenticated,`
-                           for each connected protection group's connected volumes, several verification steps`
-                           will be performed and if passed then the volume will be re-signatured and mounted as`
-                           a vmfs datastore for all active hosts in the related vCenter HA cluster. "
+OutputLogData -category "INFO" -message "Credentials will be requested to sign into the target vCenter.  Once authenticated,
+                           for each connected protection group's connected volumes, several verification steps
+                           will be performed and if passed then the volume will be re-signatured and mounted as
+                           a vmfs datastore for all active hosts in the related vCenter HA cluster.`n"
 
 $myAnswer = Read-Host "Press [Y] to continue or [N] to exit the program "
 if ($myAnswer -notin ("Y", "y")) {
@@ -726,6 +727,51 @@ if ($ResigVols.Count -eq 0) {
 OutputLogData -category "INFO" -message "Resignatured Volumes Details:"
 $ResigVols|Format-List
 
+# Moved or copied ?  Ref: https://knowledge.broadcom.com/external/article/320246/changing-or-keeping-a-uuid-for-a-moved-v.html
+OutputLogData -category "INFO" -message $myvarDivider
+OutputLogData -category "INFO" -message "------------- Register discovered Virtual Machines -------------------"
+OutputLogData -category "INFO" -message $myvarDivider
+OutputLogData -category "INFO" -message "You will next have the option of registering any discovered Virtual Machines.
+                           One fundamental question must be answered first. This script will not perform the initial startup
+                           of any newly registered VMs; however, it is important to understand that when the initial startup
+                           of them occurs, vCenter will realize these VMs were at one point in a different location and the user
+                           powering on each VM would have to respond to the question regarding whether the VM was MOVED or COPIED.
+                           That is not scalable if recovering 40+ VMs, so we'll inject the extra option [uuid.action] into each
+                           VM's VMX file just after registration.  Below, you'll be asked to provide the desired response.
+
+                           Typing [moved] will suppress the pending automatic calculation of a new [bios.uuid] value for all the
+                           VMs being registered.
+                       
+                           Typing [copied] will allow a new [bios.uuid] to be calculated and set for all the
+                           VMs being registered.
+                       
+                           Suggestions:
+                       
+                             1. If this is a real DR event, always specify [moved].  This choice reflects reality.
+                             2. If this is a simulated DR event, due to our simulation method, also specify [moved].
+                             3. If by chance a recovery is in the same vCenter (highly unusual), specify [copied].
+                       
+                           Keep in mind we are almost always registering these recovered VMs in a different vCenter, so even if
+                           the original VM is left registered in the original vCenter, there won't be any [bios.uuid] conflict so
+                           choosing [moved] is safe, and has the benefit of being more likely to allow the MAC address to remain
+                           the same in the new location, be it very short term or longer term.`n"
+
+$myAnswer = Read-Host "Type the appropriate response - [moved] or [copied] "
+if ($myAnswer -in ("moved", "Moved", "MOVED")) {
+    $uuidAction = "keep"
+    Write-Output "`nRecovered VMs to be treated as if they were MOVED."
+}
+else {
+    $uuidAction = "create"
+    Write-Output "`nRecovered VMs to be treated as if they were COPIED."
+}
+
+$newVmSpec = New-Object VMware.Vim.VirtualMachineConfigSpec
+$newVmOptionsSpec = New-Object VMware.Vim.OptionValue
+$newVmOptionsSpec.key = "uuid.action"
+$newVmOptionsSpec.value = $uuidAction
+$newVmSpec.extraConfig += $newVmOptionsSpec
+
 # Each $ResigVol is a PS Custom Object.  The EsxHost property is an object itself, given
 # it is the host returned by Get-VMHost. The properties of the $ResigVol object are the bare
 # minimum required to be able to loop through each, find all .vmx Virtual Machine files
@@ -742,6 +788,8 @@ ForEach ($ResigVolObj in $ResigVols) {
     ForEach ($vmxFilePath in $SearchResult) {
         Write-Host $vmxFilePath
     }
+    
+    
     # Note the "`n" embedded in Read-Host string, which just forces a newline for readability.
     $myAnswer = Read-Host "`nPress [Y] to continue with registration, or [N] to browse the next Datastore "
     if ($myAnswer -in ("Y", "y")) {
@@ -763,6 +811,8 @@ ForEach ($ResigVolObj in $ResigVols) {
                 $folderObj = Get-Folder -Name "Discovered virtual machine"
                 # Note that -VMFilePath param expects a string, -VMHost expects an object, -Location expects an object.
                 $newVmObj = New-VM -VMFilePath "$vmxFilePath" -VMHost $ResigVolObj.EsxHost -Location $folderObj
+                # Here the extra option and value of uuid.action = "keep" or "create" is set in the VM config (VMX).
+                $newVmObj.Extensiondata.ReconfigVM_Task($newVmSpec)
                 $newVmObjs += $newVmObj
             }
             catch {
