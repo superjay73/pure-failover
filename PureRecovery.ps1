@@ -736,14 +736,17 @@ OutputLogData -category "INFO" -message "You will next have the option of regist
                            of any newly registered VMs; however, it is important to understand that when the initial startup
                            of them occurs, vCenter will realize these VMs were at one point in a different location and the user
                            powering on each VM would have to respond to the question regarding whether the VM was MOVED or COPIED.
-                           That is not scalable if recovering 40+ VMs, so we'll inject the extra option [uuid.action] into each
-                           VM's VMX file just after registration.  Below, you'll be asked to provide the desired response.
+                           That is not scalable if recovering 40+ VMs, so you'll have the option to inject the extra option [uuid.action]
+                           into each VM's VMX file just after registration.  Below, you'll be asked to provide the desired response.
 
                            Typing [moved] will suppress the pending automatic calculation of a new [bios.uuid] value for all the
                            VMs being registered.
                        
                            Typing [copied] will allow a new [bios.uuid] to be calculated and set for all the
                            VMs being registered.
+
+                           Typing [skip] will skip this step and anyone powering on the newly registered VMs will have to respond
+                           manually.
                        
                            Suggestions:
                        
@@ -756,21 +759,26 @@ OutputLogData -category "INFO" -message "You will next have the option of regist
                            choosing [moved] is safe, and has the benefit of being more likely to allow the MAC address to remain
                            the same in the new location, be it very short term or longer term.`n"
 
-$myAnswer = Read-Host "Type the appropriate response - [moved] or [copied] "
+$myAnswer = Read-Host "Type the appropriate response - [moved] or [copied] or [skip]"
 if ($myAnswer -in ("moved", "Moved", "MOVED")) {
     $uuidAction = "keep"
     Write-Output "`nRecovered VMs to be treated as if they were MOVED."
 }
-else {
+elseif ($myAnswer -in ("copied", "Copied", "COPIED")) {
     $uuidAction = "create"
     Write-Output "`nRecovered VMs to be treated as if they were COPIED."
 }
+else {
+    Write-Output "`nNo [uuid.action] will be set so the MOVED or COPIED prompt will arise on startup of each VM."
+}
 
-$newVmSpec = New-Object VMware.Vim.VirtualMachineConfigSpec
-$newVmOptionsSpec = New-Object VMware.Vim.OptionValue
-$newVmOptionsSpec.key = "uuid.action"
-$newVmOptionsSpec.value = $uuidAction
-$newVmSpec.extraConfig += $newVmOptionsSpec
+if ($uuidAction) {
+    $newVmSpec = New-Object VMware.Vim.VirtualMachineConfigSpec
+    $newVmOptionsSpec = New-Object VMware.Vim.OptionValue
+    $newVmOptionsSpec.key = "uuid.action"
+    $newVmOptionsSpec.value = $uuidAction
+    $newVmSpec.extraConfig += $newVmOptionsSpec
+}
 
 # Each $ResigVol is a PS Custom Object.  The EsxHost property is an object itself, given
 # it is the host returned by Get-VMHost. The properties of the $ResigVol object are the bare
@@ -811,8 +819,10 @@ ForEach ($ResigVolObj in $ResigVols) {
                 $folderObj = Get-Folder -Name "Discovered virtual machine"
                 # Note that -VMFilePath param expects a string, -VMHost expects an object, -Location expects an object.
                 $newVmObj = New-VM -VMFilePath "$vmxFilePath" -VMHost $ResigVolObj.EsxHost -Location $folderObj
-                # Here the extra option and value of uuid.action = "keep" or "create" is set in the VM config (VMX).
-                $newVmObj.Extensiondata.ReconfigVM_Task($newVmSpec)
+                # Here the extra option and value of uuid.action = "keep" or "create" is set in the VM config (VMX) if applicable.
+                if ($newVmSpec) {
+                    $newVmObj.Extensiondata.ReconfigVM_Task($newVmSpec)
+                }
                 $newVmObjs += $newVmObj
             }
             catch {
