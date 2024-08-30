@@ -203,11 +203,19 @@ Function Submit-ProtectionGroup {
         return [int]2
     }
     else {#...otherwise...
-        $PgVolumeListing = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
-        OutputLogData -Category "INFO" -message "Found Protected Volumes:"
-        ForEach ($vol in ($PgVolumeListing.split()|Select-Object -SkipLast 1)) {
-            OutputLogData -Category "INFO" -message "  Volume: $vol"
-        }
+        # ----------------------------------------------------------------------------------------------------------------#
+        # The next 5 lines commented out as of 8-30-2024 because a recent update of Purity OS to 6.5.7 seems to have
+        # broken "Invoke-Pfa2CliCommand" cmdlet, which under the hood relies upon a .NET ssh library.  Some incompatibility
+        # has been introduced, and due to be fixed in a future Purity OS 6.5.x release ref Pure CS0754181. This issue
+        # exists with not only the 2.16.12 version but also the latest 2.26.70 versions of the PureStoragePowerShellSDK2.
+        # The only functional loss is the display of the volumes being protected by the protection group, but at the
+        # remote array.  This is the only way to show those at the remote array prior to actually recovering the PG there.
+        #$PgVolumeListing = Invoke-Pfa2CliCommand -EndPoint $Array.ArrayName -Credential $Credential -CommandText "purepgroup listobj $($ProtectionGroup.Name) --type vol"
+        #OutputLogData -Category "INFO" -message "Found Protected Volumes:"
+        #ForEach ($vol in ($PgVolumeListing.split()|Select-Object -SkipLast 1)) {
+        #    OutputLogData -Category "INFO" -message "  Volume: $vol"
+        #}
+        #-----------------------------------------------------------------------------------------------------------------#
         $PgSnapshots = Get-Pfa2ProtectionGroupSnapshot -Array $Array -Name $ProtectionGroup.Name
         $PgLatestSnapshot = $PgSnapshots[-1]
         OutputLogData -category "INFO" -message "Found Latest Protection Group Snapshot:"
